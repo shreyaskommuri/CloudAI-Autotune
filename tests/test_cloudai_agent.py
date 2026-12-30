@@ -100,20 +100,43 @@ def test_falls_back_to_random_for_non_numeric_knob(mock_env):
         agent.update_policy({"trial_index": step, "value": 1.0, "action": action})
 
 
-def test_full_run_loop_via_base_agent_run(mock_env):
-    """Drives the agent through CloudAI's own default BaseAgent.run() loop, not just the
-    adapter's methods directly, to confirm the observation/reward/done contract lines up."""
-    mock_env.reset.return_value = ([0.0], {})
+class _FakeGym(cloudai_configurator.base_gym.BaseGym):
+    """A real `BaseGym` subclass rather than a `spec=` mock, so `BaseAgent.run()` drives the
+    environment's own concrete loop methods (`evaluate_batch` in newer CloudAI) instead of
+    auto-mocked ones that never signal the end of the sweep."""
 
-    def fake_step(action):
+    def __init__(self):
+        self.actions = []
+        super().__init__()
+
+    def define_action_space(self):
+        return {"batch_size": [1, 2, 4, 8, 16]}
+
+    def define_observation_space(self):
+        return [0.0]
+
+    def reset(self, seed=None, options=None):
+        return [0.0], {}
+
+    def step(self, action):
+        self.actions.append(action)
         reward = -abs(action["batch_size"] - 4)
         return [reward], reward, False, {}
 
-    mock_env.step.side_effect = fake_step
+    def render(self, mode="human"):
+        pass
 
-    agent = make_agent(mock_env)
+    def seed(self, seed=None):
+        pass
+
+
+def test_full_run_loop_via_base_agent_run():
+    """Drives the agent through CloudAI's own default BaseAgent.run() loop, not just the
+    adapter's methods directly, to confirm the observation/reward/done contract lines up."""
+    env = _FakeGym()
+    agent = make_agent(env)
     result = agent.run()
 
     assert result == 0
-    assert mock_env.step.call_count == agent.max_steps
+    assert len(env.actions) == agent.max_steps
     assert len(agent._trials) == agent.max_steps
